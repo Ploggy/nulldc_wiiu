@@ -7,11 +7,13 @@
 #include <coreinit/time.h>
 #include <vpad/input.h>
 #include <whb/proc.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 #include <algorithm>
 #include <string>
 #include <vector>
+#include "usb_wiiu.h"
 #include "types.h"
 #include <sys/stat.h>   // mkdir (gamecfg/); after types.h, whose config.h redefines the endian macros
 #include "kpad_wiiu.h"
@@ -298,6 +300,7 @@ u32 read_buttons()
     return b;
 }
 
+std::string default_folder;   // the games folder when none is chosen
 const u32 W = 960, H = 720, MARGIN = 24;   // shown 4:3; Roboto from font_roboto.h (make_font.py)
 
 // Dreamcast Midnight palette (RGBA8888)
@@ -721,8 +724,19 @@ void draw(u32 *px)
                 fill_rect(px, card_x + 8, ry, card_w - 26, row_h - 2, ROW_SEL);
                 fill_rect(px, card_x + 8, ry, 5, row_h - 2, ACCENT_ORANGE);
             }
-            text_px(px, card_x + 24, ry + 3, card_x + card_w - 300, option_label(i), is_sel ? HILITE : FG);
+            text_px(px, card_x + 24, ry + 3, card_x + card_w - 480, option_label(i), is_sel ? HILITE : FG);
             const char *val = picker_core_option_value(i);
+            std::string folder;
+            if (!strcmp(option_label(i), "Games folder"))
+            {
+                folder = picker_core_content_dir();
+                if (folder == default_folder)
+                    folder = "Default (SD + USB)";
+                else
+                    while (folder.size() > 4 && text_width(folder.c_str()) > 420)
+                        folder = "..." + folder.substr(4);
+                val = folder.c_str();
+            }
             const u32 vw = text_width(val);
             text_px(px, card_x + card_w - 30 - vw, ry + 3, card_x + card_w - 24, val, is_sel ? ACCENT_ORANGE : DIM);
         }
@@ -1000,6 +1014,7 @@ const char *const fskips[] = { "0 (off)", "1", "2", "auto", "auto max" };
 const char *const rdelays[] = { "flycast (auto)", "on (hw-like)", "off (instant)" };
 const char *const vmu_modes[] = { "off", "corner (bottom-left)", "gamepad dedicated" };
 const char *const fps_limits[] = { "audio sync", "off (unlocked)" };
+const char *const folder_values[] = { "" };
 const picker_option options[] = {
     { "fastmem", "Fast memory",
       "Dreamcast memory mapped straight into the Wii U's: about 12% faster in 3D games. Turn it off if a game "
@@ -1058,6 +1073,10 @@ const picker_option options[] = {
     { "fps_limit", "FPS limiter",
       "Audio sync holds real 60Hz speed (default). Off removes audio-queue waits if 2D games stutter with frameskip off.",
       fps_limits, 2, 0 },
+    // not a value to cycle: A opens the folder browser (folder_browser_modal); content= holds the choice
+    { "games_folder", "Games folder",
+      "Press A to choose where your games are, on the SD card or USB drive. The default lists wiiu/nulldc on both.",
+      folder_values, 1, 0, 1 },
 };
 int options_count() { return (int)(sizeof(options) / sizeof(options[0])); }
 const int WIIU_GAME_OPTIONS = 4;   // fastmem, lightgun, render, slow_sound: read after the game is chosen
@@ -1182,7 +1201,9 @@ static void setup(const char *home)
     cfg.app_name = "nullDC";
     cfg.content_noun = "disc";
     cfg.data_dir = data_dir.c_str();
+    default_folder = data_dir;
     cfg.content_default = data_dir.c_str();   // discs sit in folders of their own under the data folder
+    cfg.content_extra = wiiu_usb_mount() ? NULLDC_USB_HOME : nullptr;
     cfg.exts = exts;
     cfg.scan_depth = 2;
     cfg.skip_dirs = skip;
@@ -2228,6 +2249,125 @@ static void game_settings_modal(std::vector<u32> &px, const picker_entry *e)
     }
 }
 
+// Options -> Games folder: walks the SD card and the USB drive; the choice is saved as content= and rescanned
+static void folder_browser_modal(std::vector<u32> &px)
+{
+    std::string cur;   // "" is the list of drives
+    int sel = 0;
+    u32 held = ~0u;
+    bool reload = true;
+    std::vector<std::string> names, paths;
+    std::vector<const char *> rows;
+    s_touch_was = true;
+    s_tap.tapped = false;
+    while (wiiu_app_running())
+    {
+        if (reload)
+        {
+            names.clear();
+            paths.clear();
+            if (cur.empty())
+            {
+                names = { "SD card" };
+                paths = { "fs:/vol/external01/" };
+                if (wiiu_usb_mount())
+                {
+                    names.push_back("USB drive");
+                    paths.push_back("usb:/");
+                }
+                names.push_back("Default (wiiu/nulldc on SD and USB)");   // last: not what a quick A picks
+                paths.push_back(default_folder);
+            }
+            else
+            {
+                std::vector<std::string> dirs;
+                if (DIR *d = opendir(cur.c_str()))
+                {
+                    while (struct dirent *e = readdir(d))
+                        if (e->d_type == DT_DIR && e->d_name[0] != '.')
+                            dirs.push_back(e->d_name);
+                    closedir(d);
+                }
+                std::sort(dirs.begin(), dirs.end(),
+                          [](const std::string &a, const std::string &b) { return strcasecmp(a.c_str(), b.c_str()) < 0; });
+                names = { "[ Use this folder ]", ".. (back)" };
+                paths = { cur, "" };
+                for (const std::string &n : dirs)
+                {
+                    names.push_back(n + "/");
+                    paths.push_back(cur + (cur.back() == '/' ? "" : "/") + n);
+                }
+            }
+            rows.clear();
+            for (const std::string &n : names)
+                rows.push_back(n.c_str());
+            // start on the first folder, so that A again goes deeper rather than saving
+            sel = (!cur.empty() && rows.size() > 2) ? 2 : 0;
+            reload = false;
+        }
+
+        const int n = (int)rows.size();
+        const u32 b = read_buttons(), pressed = b & ~held;
+        held = b;
+        bool accept = pressed & PICKER_BTN_ACCEPT;
+        if (s_tap.tapped)
+        {
+            s_tap.tapped = false;
+            const int hit = wiiu_menu_hit_row(s_tap.x, s_tap.y, n, sel);
+            if (hit == sel)
+                accept = true;
+            else if (hit >= 0)
+                sel = hit;
+        }
+        if (pressed & PICKER_BTN_UP)        sel = (sel + n - 1) % n;
+        if (pressed & PICKER_BTN_DOWN)      sel = (sel + 1) % n;
+        if (pressed & PICKER_BTN_PAGE_UP)   sel = std::max(sel - 8, 0);
+        if (pressed & PICKER_BTN_PAGE_DOWN) sel = std::min(sel + 8, n - 1);
+        const bool back = (pressed & PICKER_BTN_BACK) || (accept && !cur.empty() && sel == 1);
+        if (back)
+        {
+            if (cur.empty())
+                return;
+            // a drive's root ("usb:/") goes back to the drives; else up one folder, keeping the root's slash
+            const size_t slash = cur.find_last_of('/');
+            if (cur == "usb:/" || cur == "fs:/vol/external01/")
+                cur.clear();
+            else
+            {
+                cur.erase(slash);
+                if (cur == "usb:" || cur == "fs:/vol/external01")
+                    cur += '/';
+            }
+            reload = true;
+            continue;
+        }
+        if (accept)
+        {
+            if (cur.empty() ? sel == n - 1 : sel == 0)   // Default, or Use this folder
+            {
+                draw_loading_popup(px.data());
+                wiiu_gx2_frame();
+                picker_core_set_content_dir(paths[sel].c_str());
+                picker_core_scan();
+                picker_core_set_help(0);
+                s_meta_cache.clear();
+                s_meta.sel = -1;
+                return;
+            }
+            cur = paths[sel];
+            reload = true;
+            continue;
+        }
+
+        wiiu_menu_draw(px.data(), cur.empty() ? "Games folder" : cur.c_str(), rows.data(), n, sel,
+                       "Games can sit in this folder or up to two folders below it.");
+        for (u32 i = 0; i < W * H; i++)
+            px[i] |= 0xFF;
+        wiiu_gx2_show_ui(px.data(), W, H);
+        wiiu_gx2_frame();
+    }
+}
+
 bool wiiu_pick_game(const char *home, char *path, size_t size)
 {
     setup(home);
@@ -2421,6 +2561,18 @@ bool wiiu_pick_game(const char *home, char *path, size_t size)
                 first = true;
                 continue;
             }
+        }
+
+        // A on the Games folder row opens the browser instead of stepping a value
+        if (picker_core_view()->options && (pressed & PICKER_BTN_ACCEPT) &&
+            !strcmp(options[picker_core_view()->opt_sel].key, "games_folder"))
+        {
+            folder_browser_modal(px);
+            prev_btns = ~0u;
+            s_touch_was = true;
+            s_tap.tapped = false;
+            first = true;
+            continue;
         }
 
         if (picker_core_view()->options && (pressed & (PICKER_BTN_ACCEPT | PICKER_BTN_PREV)))

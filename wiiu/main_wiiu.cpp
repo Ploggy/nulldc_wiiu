@@ -35,6 +35,7 @@
 #include <string.h>
 #include <time.h>
 #include <string>
+#include "usb_wiiu.h"
 #include "types.h"
 #include "dc/dc.h"
 #include "dc/mem/_vmem.h"
@@ -995,6 +996,7 @@ static int app_main()
     if (wiiu_exp_gx2_core)
         gfx_callbacks();
     marker(video ? "gx2" : "gx2 failed");
+    wiiu_usb_mount();   // before anything that may name a usb: path (restart.txt, file=)
     // the HOME menu's "Restart the game" (home_menu_wiiu.cpp): the app started again with this game, without the picker
     if (FILE *rf = fopen(NULLDC_HOME "restart.txt", "r"))
     {
@@ -1025,6 +1027,7 @@ static int app_main()
             while (wiiu_app_running())
                 OSSleepTicks(OSMillisecondsToTicks(10));
             wiiu_gx2_shutdown();
+            wiiu_usb_unmount();
             app_done = true;
             if (!wiiu_exp_gx2_core)
                 WHBProcShutdown();
@@ -1231,6 +1234,7 @@ static int app_main()
     stop_threads();
     printf("[wiiu] exit: graphics down\n");
     log_close();
+    wiiu_usb_unmount();
     app_done = true;
     if (!wiiu_exp_gx2_core)
         WHBProcShutdown();

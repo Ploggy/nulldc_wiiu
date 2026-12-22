@@ -21,6 +21,8 @@ nullDC4Wii itself is covered by LICENSE-nullDC4Wii.txt. The app also contains
 the following software and font, each under its own license, reproduced below.
 
   wut (Wii U toolchain) ..... zlib license
+  libmocha (USB access) ..... zlib license
+  libfat (FAT32 USB) ........ BSD style
   Roboto font ............... SIL Open Font License 1.1
   libchdr (CHD discs) ....... BSD 3-clause
     LZMA SDK ................ public domain
@@ -37,6 +39,8 @@ add() {   # add NAME FILE
 }
 
 add "wut"         "$HERE/licenses/wut-LICENSE.txt"
+add "libmocha"    "$HERE/licenses/libmocha-LICENSE.txt"
+add "libfat"      "$HERE/licenses/libfat-LICENSE.txt"
 add "Roboto font" "$HERE/licenses/Roboto-OFL.txt"
 add "libchdr"     "$ROOT/third_party/libchdr/LICENSE.txt"
 add "LZMA SDK (in libchdr)"  "$ROOT/third_party/libchdr/deps/lzma-26.02/LICENSE"

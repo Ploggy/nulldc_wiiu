@@ -45,6 +45,13 @@ Requires a Wii U running the Aroma homebrew environment.
    with its `.bin` files), `.chd`, `.cdi`, `.mds` and `.elf` work.
 4. Launch **nullDC** from the Wii U Menu and pick a game.
 
+**Games on USB:** games can also go on a FAT32 USB drive, one folder per game under `wiiu/nulldc/` on the drive.
+They're listed together with the games on the SD card. The BIOS, memory cards, save states and settings stay on
+the SD card. Plug the drive in before starting nullDC.
+
+**Another folder:** press X for Options and choose **Games folder** to pick any folder on the SD card or USB
+drive. Only that folder is listed until you choose Default again. If the Wii U asks to format it, don't accept.
+
 Files under `sd:/wiiu/nulldc/`:
 
 | Path | Contents |

@@ -154,25 +154,22 @@ void picker_core_set_option(int i, int v)
 }
 const char *picker_core_option_value(int i) { return g_cfg->options[i].values[picker_core_option(i)]; }
 
-/* config.txt with option i's line replaced (or added); the other lines kept as they are */
-static void save_option(int i)
+/* config.txt with key's line replaced (or added); the other lines kept as they are */
+static void save_key(const char *key, const char *value)
 {
     static char text[8192];
     char line[800];
     size_t n = 0;
     int found = 0;
-    const picker_option *o = &g_cfg->options[i];
-    const size_t klen = strlen(o->key);
+    const size_t klen = strlen(key);
     FILE *f;
-    if (o->transient)
-        return;   /* this run only */
     safefile_recover(g_config_path, ".new");
     f = fopen(g_config_path, "r");
     text[0] = 0;
     if (f) {
         while (fgets(line, sizeof(line), f) && n + strlen(line) + 64 < sizeof(text)) {
-            if (!strncmp(line, o->key, klen) && line[klen] == '=') {
-                n += (size_t)snprintf(text + n, sizeof(text) - n, "%s=%s\n", o->key, o->values[g_opt[i]]);
+            if (!strncmp(line, key, klen) && line[klen] == '=') {
+                n += (size_t)snprintf(text + n, sizeof(text) - n, "%s=%s\n", key, value);
                 found = 1;
             } else
                 n += (size_t)snprintf(text + n, sizeof(text) - n, "%s", line);
@@ -180,7 +177,7 @@ static void save_option(int i)
         fclose(f);
     }
     if (!found)
-        snprintf(text + n, sizeof(text) - n, "%s=%s\n", o->key, o->values[g_opt[i]]);
+        snprintf(text + n, sizeof(text) - n, "%s=%s\n", key, value);
     {
         char tmp[sizeof(g_config_path) + 8];
         int ok;
@@ -194,6 +191,23 @@ static void save_option(int i)
                 remove(tmp);
         }
     }
+}
+
+static void save_option(int i)
+{
+    const picker_option *o = &g_cfg->options[i];
+    if (!o->transient)   /* else: this run only */
+        save_key(o->key, o->values[g_opt[i]]);
+}
+
+void picker_core_set_content_dir(const char *dir)
+{
+    if (!dir)
+        dir = g_cfg->content_default;
+    if (!dir)
+        return;
+    snprintf(g_content, sizeof(g_content), "%s", dir);
+    save_key("content", g_content);
 }
 
 const char *picker_core_content_dir(void) { return g_content; }
@@ -231,7 +245,7 @@ static void scan_dir(const char *dir, int depth)
         const char *ext;
         if (e->d_name[0] == '.')
             continue;
-        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        snprintf(path, sizeof(path), "%s%s%s", dir, dir[strlen(dir) - 1] == '/' ? "" : "/", e->d_name);
         if (e->d_type == DT_DIR) {
             if (depth > 0 && !skipped(e->d_name))
                 scan_dir(path, depth - 1);
@@ -309,7 +323,19 @@ int picker_core_scan(void)
     for (i = 0; i < g_cfg->n_extras; i++)
         add(g_cfg->extras[i].name, g_cfg->extras[i].path);
     g_first_scanned = g_count;
-    scan_dir(g_content, g_cfg->scan_depth);
+    {
+        /* the default folder also lists the extra one (USB); a chosen folder is listed alone. A chosen folder
+         * that can't be opened (its drive unplugged) falls back to the default */
+        const char *dir = g_content;
+        DIR *d = opendir(dir);
+        if (d)
+            closedir(d);
+        else if (g_cfg->content_default)
+            dir = g_cfg->content_default;
+        scan_dir(dir, g_cfg->scan_depth);
+        if (g_cfg->content_extra && g_cfg->content_default && !strcmp(dir, g_cfg->content_default))
+            scan_dir(g_cfg->content_extra, g_cfg->scan_depth);
+    }
     qsort(g_items + g_first_scanned, (size_t)(g_count - g_first_scanned), sizeof(item), cmp_items);
     merge_disc_sets();
     g_view.count = g_count;
@@ -585,7 +611,7 @@ int picker_core_help_lines(const char **lines, int max)
     snprintf(l[n++], sizeof(l[0]), "Put %s files (%s) in, or in folders inside:", g_cfg->content_noun, exts);
     snprintf(l[n++], sizeof(l[0]), "  %s", g_content);
     snprintf(l[n++], sizeof(l[0]), "(fs:/vol/external01 is the SD card)");
-    snprintf(l[n++], sizeof(l[0]), "Another folder: content=<path> in %s", g_config_path);
+    snprintf(l[n++], sizeof(l[0]), "Another folder: X (Options), then Games folder");
     if (g_cfg->help_extra && *g_cfg->help_extra)
         snprintf(l[n++], sizeof(l[0]), "%s", g_cfg->help_extra);
     {

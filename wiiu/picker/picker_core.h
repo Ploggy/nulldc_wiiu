@@ -47,6 +47,7 @@ typedef struct {
     const char *content_noun;   /* help text, e.g. "disc" (shown as "discs") */
     const char *data_dir;       /* holds config.txt, e.g. "fs:/vol/external01/wiiu/nulldc" (no trailing '/') */
     const char *content_default;   /* content folder when config.txt names none; NULL: <data_dir>/<noun>s */
+    const char *content_extra;     /* a second folder to scan as well (a USB drive), or NULL */
     const char *const *exts;    /* extensions to list, without the dot, NULL-terminated, e.g. {"gdi", "cdi", NULL} */
     int scan_depth;             /* folders below the content folder to look in (0: only the folder itself) */
     const char *const *skip_dirs;   /* folder names never entered, NULL-terminated, or NULL */
@@ -89,6 +90,8 @@ typedef struct {
 void picker_core_init(const picker_cfg *cfg);
 
 const char *picker_core_content_dir(void);       /* content=, or the default */
+/* Saves content= in config.txt and uses it from the next scan; NULL goes back to the default folder. */
+void picker_core_set_content_dir(const char *dir);
 const char *picker_core_autoload(void);          /* autoload=, or "" */
 const char *picker_core_config(const char *key); /* any other key=value line of config.txt, or NULL */
 
