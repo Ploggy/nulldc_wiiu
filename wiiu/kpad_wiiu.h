@@ -11,6 +11,7 @@ struct WiiuPad
     uint32_t core;      // Wii Remote buttons, libogc's WPAD_BUTTON_* values
     uint32_t exp;       // extension buttons: libogc's WPAD_CLASSIC_BUTTON_* / WPAD_NUNCHUK_BUTTON_* >> 16
     float lx, ly;       // the extension's (left) stick, -1..1, up positive
+    float ry = 0;       // the right stick, up positive (Classic and Pro)
     bool pointing;      // the Wii Remote's pointer (sensor bar seen): px, py are valid
     float px, py;       // pointer position, -1..1 across the screen, (-1,-1) top left
 };

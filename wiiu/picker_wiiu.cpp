@@ -183,6 +183,7 @@ std::string s_last_notice_seen;
 u32 s_upd_badge_x = 0, s_upd_badge_w = 0;
 
 // the core's buttons, as a set over all controllers
+static float s_right_y;   // right stick of the GamePad or a Classic/Pro Controller: scrolls the synopsis
 u32 read_buttons()
 {
     u32 b = 0;
@@ -217,6 +218,7 @@ u32 read_buttons()
     const bool in_help = picker_core_view()->help != 0;
     if (s_have_vs)
     {
+        s_right_y = s_vs.rightStick.y;
         const float ly = s_vs.leftStick.y;
         if (s_stick_dir == 0)
             s_stick_dir = (ly > 0.55f) ? -1 : (ly < -0.55f) ? 1 : 0;
@@ -269,6 +271,8 @@ u32 read_buttons()
             continue;
         // Classic/Pro: up 0x0001, left 0x0002, right 0x8000, down 0x4000, A 0x0010, Y 0x0020, X 0x0008, L 0x2000, ZL 0x0080, R 0x0200, ZR 0x0004
         const bool classic = p.ext == 2;
+        if (classic && (p.ry > 0.5f || p.ry < -0.5f))
+            s_right_y = p.ry;
         if ((p.core & 0x0800) || (classic && (p.exp & 0x0001)) || p.ly > 0.6f)
             b |= PICKER_BTN_UP;
         if ((p.core & 0x0400) || (classic && (p.exp & 0x4000)) || p.ly < -0.6f)
@@ -686,6 +690,28 @@ void draw_footer(u32 *px, const char *left_hint, const char *right_text)
     }
 }
 
+static int s_scroll, s_scroll_max;   // the synopsis, in lines
+
+// one line per push, repeating while the stick is held; true when the text moved
+static bool scroll_synopsis()
+{
+    static int wait;
+    const int dir = s_right_y > 0.5f ? -1 : s_right_y < -0.5f ? 1 : 0;
+    if (!dir)
+        wait = 0;
+    else if (wait-- <= 0)
+    {
+        wait = 8;   // frames
+        const int to = std::max(0, std::min(s_scroll + dir, s_scroll_max));
+        if (to != s_scroll)
+        {
+            s_scroll = to;
+            return true;
+        }
+    }
+    return false;
+}
+
 // the cover card, drawn with the menu's own colours and lines; side's x 0 is screen x W - 8
 static void draw_cover_card(u32 *side)
 {
@@ -704,15 +730,47 @@ static void draw_cover_card(u32 *side)
 
     const u32 *art;
     int w, h;
+    u32 y = card_y + 52;
     if (cover_image(&art, &w, &h))
     {
-        const u32 x0 = (card_w - w) / 2, y0 = card_y + 40 + (card_h - 40 - h) / 2;
-        for (int y = 0; y < h; y++)
-            memcpy(&side[(y0 + y) * W + x0], &art[y * w], w * 4);
-        draw_border(side, x0 - 1, y0 - 1, w + 2, h + 2, 1, CARD_BORDER);
+        const u32 x0 = (card_w - w) / 2;
+        for (int row = 0; row < h; row++)
+            memcpy(&side[(y + row) * W + x0], &art[row * w], w * 4);
+        draw_border(side, x0 - 1, y - 1, w + 2, h + 2, 1, CARD_BORDER);
+        y += h + 14;
     }
-    else
-        text_wrapped_box(side, 16, card_y + 60, card_w - 32, 6, cover_message(), DIM);
+    const u32 text_end = card_y + card_h - FONT_LINE - 12;
+    if (*cover_message())
+        y += FONT_LINE * text_wrapped_box(side, 12, y, card_w - 24, 4, cover_message(), DIM);
+    static std::string last;
+    const std::string text = cover_synopsis();
+    if (text != last)
+        last = text, s_scroll = 0;   // another game
+    s_scroll_max = 0;
+    if (text.empty())
+        return;
+    // word wrap, then show the lines from the scroll position
+    std::vector<std::string> lines(1);
+    for (size_t a = 0; a < text.size();)
+    {
+        const size_t z = std::min(text.find(' ', a), text.size());
+        const std::string word = text.substr(a, z - a);
+        a = z + 1;
+        if (word.empty())
+            continue;
+        if (!lines.back().empty() && text_width((lines.back() + " " + word).c_str()) > card_w - 34)
+            lines.push_back(word);
+        else
+            lines.back() += (lines.back().empty() ? "" : " ") + word;
+    }
+    const int rows = (text_end - y) / FONT_LINE, total = (int)lines.size();
+    s_scroll_max = std::max(0, total - rows);
+    s_scroll = std::min(s_scroll, s_scroll_max);
+    for (int i = 0; i < rows && s_scroll + i < total; i++)
+        text_px(side, 12, y + i * FONT_LINE, card_w - 14, lines[s_scroll + i].c_str(), FG);
+    if (s_scroll_max)
+        draw_scrollbar(side, card_w - 10, y, rows * FONT_LINE, s_scroll, rows, total);
+    text_px(side, 12, text_end + 4, card_w - 8, "Text: Wikipedia (CC BY-SA)", DIM);
 }
 
 // the 960x720 menu as the left part of a 16:9 picture, so nothing is stretched
@@ -2676,7 +2734,7 @@ bool wiiu_pick_game(const char *home, char *path, size_t size)
         OSCalendarTime ct;
         OSTicksToCalendarTime(OSGetTime(), &ct);
         const picker_view &v = *picker_core_view();
-        if (cover_changed() || first || ct.tm_min != last_min || memcmp(&v, &shown, sizeof(v)))
+        if (scroll_synopsis() | cover_changed() || first || ct.tm_min != last_min || memcmp(&v, &shown, sizeof(v)))
         {
             draw(px.data());
             shown = v;

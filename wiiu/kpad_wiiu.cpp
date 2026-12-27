@@ -86,6 +86,7 @@ void wiiu_kpad_read(int chan, WiiuPad *pad)
         pad->exp = st.classic.hold & 0xFFFF;
         pad->lx = st.classic.leftStick.x;
         pad->ly = st.classic.leftStick.y;
+        pad->ry = st.classic.rightStick.y;
         break;
     case WPAD_EXT_PRO_CONTROLLER:
         // reported as a Classic Controller, whose buttons it shares bit for bit
@@ -94,6 +95,7 @@ void wiiu_kpad_read(int chan, WiiuPad *pad)
         pad->exp = st.pro.hold & 0xFFFF;
         pad->lx = st.pro.leftStick.x;
         pad->ly = st.pro.leftStick.y;
+        pad->ry = st.pro.rightStick.y;
         break;
     default:
         pad->core = core_buttons(st.hold);

@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <string>
 #include <vector>
 #define STB_IMAGE_IMPLEMENTATION
@@ -15,13 +16,17 @@
 
 namespace
 {
-const int BOX_W = 280, BOX_H = 420;
+const int BOX_W = 250, BOX_H = 260;
 struct Image { int w = 0, h = 0; std::vector<uint32_t> px; };
-std::string want, job, shown, dir;   // disc paths; job and result belong to the worker until done
-Image image, result;
-std::string message, error;   // error is the worker's until done
+std::string want, job, dir;   // disc paths; job and result belong to the worker until done
+Image result;
+std::string error;   // error is the worker's until done
 std::atomic<bool> done{false}, quit{false};
 bool busy, fresh;
+std::atomic<bool> online{false};   // the worker is on the network, not just reading the SD card
+std::string synopsis;              // the worker's until done
+struct Entry { Image image; std::string text, message; };
+std::map<std::string, Entry> cache;   // by disc path, so that going back to a game is instant
 OSThread thread;
 alignas(16) uint8_t stack[256 * 1024];
 
@@ -37,6 +42,7 @@ size_t append(char *p, size_t s, size_t n, void *out)
 // 1 = got it; else 0 with the reason in error (quit and "can't connect" included)
 int get(const std::string &url, std::string &data)
 {
+    online = true;
     CURL *c = curl_easy_init();
     if (!c)
         return 0;
@@ -193,6 +199,81 @@ bool read_file(const std::string &path, std::string &data)
     return !data.empty();
 }
 
+// a Wikipedia JSON string from its opening quote, as the menu's ASCII font can show it
+std::string json_string(const std::string &j, size_t a)
+{
+    std::string out;
+    bool foreign = false;   // a "(...)" with Japanese and the like in it is dropped whole
+    size_t paren = std::string::npos;
+    for (size_t i = a + 1; i < j.size() && j[i] != '"'; i++)
+    {
+        unsigned c = (unsigned char)j[i];
+        if (c == '\\' && i + 1 < j.size())
+        {
+            c = (unsigned char)j[++i];
+            if (c == 'u' && i + 4 < j.size())
+                c = strtoul(j.substr(i + 1, 4).c_str(), NULL, 16), i += 4;
+            else if (c == 'n' || c == 't')
+                c = ' ';
+        }
+        else if (c >= 0xC0)   // UTF-8
+        {
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+            c &= 0x3F >> more;
+            while (more-- && i + 1 < j.size())
+                c = c << 6 | (j[++i] & 0x3F);
+        }
+        if (c == 0x2013 || c == 0x2014) c = '-';
+        else if (c == 0x2018 || c == 0x2019) c = '\'';
+        else if (c == 0x201C || c == 0x201D) c = '"';
+        else if (c == 0xE9) c = 'e';
+        else if (c == 0xA0) c = ' ';
+        if (c == '(')
+            paren = out.size(), foreign = false;
+        if (c >= 32 && c < 127)
+            out += (char)c;
+        else if (c >= 0x2E80)
+            foreign = true;
+        if (c == ')' && paren != std::string::npos)
+        {
+            if (foreign)
+                out.erase(paren > 0 ? paren - 1 : 0);
+            paren = std::string::npos;
+        }
+    }
+    return out;
+}
+
+// the intro of the Wikipedia article that the game's name finds, if its title is the game's
+std::string lookup_synopsis(const std::string &name)
+{
+    std::string game = name.substr(0, std::min(name.find(" ("), name.find(" [")));
+    const size_t the = game.find(", The");
+    if (the != std::string::npos)
+        game = "The " + game.erase(the, 5);
+    char *esc = curl_easy_escape(NULL, (game + " Dreamcast video game").c_str(), 0);
+    std::string url = "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search"
+                      "&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&exlimit=max&gsrsearch=";
+    url += esc ? esc : "";
+    curl_free(esc);
+    std::string data, best;
+    if (quit || !get(url, data))
+        return "";
+    const std::string wanted = title(game);
+    for (size_t a = 0; (a = data.find("\"title\":\"", a)) != std::string::npos; a++)
+    {
+        const std::string t = title(json_string(data, a + 8));
+        const size_t x = data.find("\"extract\":\"", a), next = data.find("\"title\":\"", a + 1);
+        if (t.empty() || x == std::string::npos || x > next)
+            continue;
+        if (t == wanted)
+            return json_string(data, x + 10);
+        if (best.empty() && (t.find(wanted) != std::string::npos || wanted.find(t) != std::string::npos))
+            best = json_string(data, x + 10);
+    }
+    return best;
+}
+
 int worker(int, const char **)
 {
     result = Image();
@@ -246,6 +327,23 @@ int worker(int, const char **)
     }
     if (!found && error.empty())
         error = "The server's cover list was empty";
+    const std::string why = error;   // the cover's, not the synopsis lookup's
+    synopsis.clear();
+    const std::string text_file = dir + "/" + list[0] + ".txt";
+    if (!quit && !read_file(text_file, synopsis))
+    {
+        synopsis = lookup_synopsis(list[0]);
+        if (!synopsis.empty())
+        {
+            mkdir(dir.c_str(), 0777);
+            if (FILE *f = fopen(text_file.c_str(), "wb"))
+            {
+                fwrite(synopsis.data(), 1, synopsis.size(), f);
+                fclose(f);
+            }
+        }
+    }
+    error = why;
     done = true;
     return 0;
 }
@@ -256,15 +354,17 @@ void pump()
     {
         OSJoinThread(&thread, NULL);
         busy = false;
-        shown = job;
-        image = result;
-        message = error;
+        if (cache.size() >= 40)
+            cache.clear();
+        if (!quit)
+            cache[job] = Entry{result, synopsis, error};
         fresh = true;
     }
-    if (!busy && want != shown && !want.empty())
+    if (!busy && !want.empty() && !cache.count(want))
     {
         job = want;
         done = false;
+        online = false;
         quit = false;
         if (OSCreateThread(&thread, (OSThreadEntryPointFn)worker, 0, NULL, stack + sizeof(stack), sizeof(stack),
                            20, OS_THREAD_ATTRIB_AFFINITY_ANY))
@@ -290,6 +390,10 @@ void cover_request(const char *covers_dir, const char *disc_path)
 bool cover_changed()
 {
     pump();
+    static bool was_online;
+    if (busy && online != was_online)
+        fresh = true;
+    was_online = online;
     const bool was = fresh;
     fresh = false;
     return was;
@@ -297,19 +401,27 @@ bool cover_changed()
 
 bool cover_image(const uint32_t **px, int *w, int *h)
 {
-    if (shown != want || want.empty() || image.px.empty())
+    const auto it = cache.find(want);
+    if (it == cache.end() || it->second.image.px.empty())
         return false;
-    *px = image.px.data();
-    *w = image.w;
-    *h = image.h;
+    *px = it->second.image.px.data();
+    *w = it->second.image.w;
+    *h = it->second.image.h;
     return true;
 }
 
 const char *cover_message()
 {
-    if (want.empty())
-        return "";
-    return shown != want ? "Downloading..." : message.c_str();
+    const auto it = cache.find(want);
+    if (it != cache.end())
+        return it->second.image.px.empty() ? it->second.message.c_str() : "";
+    return busy && job == want && online ? "Downloading..." : "";
+}
+
+const char *cover_synopsis()
+{
+    const auto it = cache.find(want);
+    return it == cache.end() ? "" : it->second.text.c_str();
 }
 
 void cover_stop()
@@ -319,5 +431,4 @@ void cover_stop()
         OSJoinThread(&thread, NULL);
     busy = false;
     want.clear();
-    shown.clear();
 }
