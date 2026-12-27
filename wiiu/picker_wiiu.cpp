@@ -309,6 +309,7 @@ std::string default_folder;   // the games folder when none is chosen
 const u32 W = 960, H = 720, MARGIN = 24;   // shown 4:3; Roboto from font_roboto.h (make_font.py)
 
 void show_wide(const u32 *px);   // the menu plus the cover card, below
+bool s_in_picker;   // modals fill the screen like the game list; over a game they stay a dimmed box
 // Dreamcast Midnight palette (RGBA8888)
 const u32 BG            = 0x0B1324FF;
 const u32 BG_BAR        = 0x070D19FF;
@@ -1105,6 +1106,7 @@ void draw_launching_screen(u32 *px, const char *name, bool is_bios)
                               : "Mounting disc & initializing BIOS, please wait...";
     const u32 sw = text_width(sub);
     text_px(px, (W - sw) / 2, by + 198, bx + bw - 20, sub, DIM);
+    draw_footer(px, "", "");
     show_wide(px);
 }
 // Options page (picker_core); main_wiiu.cpp reads them with wiiu_picker_options, picker shown or not
@@ -1198,9 +1200,15 @@ uint32_t wiiu_ui_draw_badge(uint32_t *px, uint32_t x, uint32_t y, const char *la
 void wiiu_menu_draw(u32 *px, const char *title, const char *const *rows, int n, int sel, const char *help)
 {
     for (u32 i = 0; i < W * H; i++)
-        px[i] = 0x050914B4;   // dark dimmed overlay over the paused game
+        px[i] = s_in_picker ? BG : 0x050914B4;   // over a game: a dark dimmed overlay
+    if (s_in_picker)
+    {
+        draw_header_status(px);
+        draw_footer(px, "", "");
+    }
 
-    const u32 mx = 96, my = 44, mw = W - 192, mh = H - 88;
+    const u32 mx = s_in_picker ? MARGIN : 96, my = s_in_picker ? 68 : 44;
+    const u32 mw = W - mx * 2, mh = s_in_picker ? 584 : H - 88;
     fill_rect(px, mx, my, mw, mh, CARD_BG);
     draw_border(px, mx, my, mw, mh, 2, CARD_BORDER);
 
@@ -1254,7 +1262,8 @@ int wiiu_menu_hit_row(int ui_x, int ui_y, int n, int sel)
 {
     if (n <= 0)
         return -1;
-    const int mx = 96, my = 44, mw = (int)W - 192, mh = (int)H - 88;
+    const int mx = s_in_picker ? (int)MARGIN : 96, my = s_in_picker ? 68 : 44;
+    const int mw = (int)W - mx * 2, mh = s_in_picker ? 584 : (int)H - 88;
     const int list_y = my + 64;
     const int help_h = 112;
     const int list_h = mh - 64 - help_h - 12;
@@ -2472,9 +2481,16 @@ static void folder_browser_modal(std::vector<u32> &px)
     }
 }
 
+// the Updates screen (updates_ui_wiiu.cpp): its 960x720 picture beside the cover card
+void wiiu_show_wide(const void *px)
+{
+    show_wide((const u32 *)px);
+}
+
 bool wiiu_pick_game(const char *home, char *path, size_t size)
 {
-    struct CoverGuard { ~CoverGuard() { cover_stop(); } } covers;   // joined before a game starts
+    s_in_picker = true;
+    struct CoverGuard { ~CoverGuard() { cover_stop(); s_in_picker = false; } } covers;   // joined before a game starts
     setup(home);
 
     // config.txt autoload=: straight into that file (relative to the content folder unless it's a full path)

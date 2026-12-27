@@ -9,7 +9,7 @@
 #include <string.h>
 #include <string>
 
-void wiiu_gx2_show_ui(const uint32_t *px, uint32_t w, uint32_t h);
+void wiiu_show_wide(const void *px);   // picker_wiiu.cpp
 void wiiu_gx2_frame();
 bool wiiu_app_running();
 std::string wiiu_config_path();
@@ -274,7 +274,7 @@ void draw_screen(const ModalCtx &m)
                             : "D-Pad / Touch: Navigate   A: Activate   B: Back to Games";
     wiiu_ui_text_px(px, MARGIN, H - 40, W - MARGIN, fhint, m.installed_ok ? OK_COL : DIM);
 
-    wiiu_gx2_show_ui(px, W, H);
+    wiiu_show_wide(px);
 }
 
 void progress_cb(const char *stage, int pct, void *user)
@@ -311,7 +311,7 @@ uint32_t read_modal_input(bool *tapped, int *tx, int *ty)
         if (down && !s_touch_was)
         {
             *tapped = true;
-            *tx = (int)tp.x - 160;
+            *tx = (int)tp.x;
             *ty = (int)tp.y;
         }
         s_touch_was = down;
