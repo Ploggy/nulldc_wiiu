@@ -299,6 +299,13 @@ static bool ui_active;
 static bool ui_overlay;   // the HOME menu: ui_tex blended over the game's last picture instead of in its place
 void wiiu_gx2_show_ui(const u32 *px, u32 w, u32 h)
 {
+    // the game list is 1280 wide, the other menus 960: a new size needs a new texture
+    if (ui_tex.surface.image && (ui_tex.surface.width != w || ui_tex.surface.height != h))
+    {
+        GX2DrawDone();
+        GX2RDestroySurfaceEx(&ui_tex.surface, (GX2RResourceFlags)0);
+        ui_tex = {};
+    }
     if (!ui_tex.surface.image)
     {
         ui_tex.surface.width = w;
@@ -1990,7 +1997,7 @@ static void blit_ex(GX2Texture *t, GX2RBuffer *pbuf, GX2Sampler *smp)
 static void blit(GX2Texture *t)
 {
     ensure_vmu_buffers();
-    GX2RBuffer *pbuf = (t != &ui_tex && g_ratio_preset == 1) ? &full_pos_buf : &pos_buf;
+    GX2RBuffer *pbuf = (t == &ui_tex ? t->surface.width == 1280 : g_ratio_preset == 1) ? &full_pos_buf : &pos_buf;
     blit_ex(t, pbuf, &sampler);
 }
 

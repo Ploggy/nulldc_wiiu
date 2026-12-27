@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include "usb_wiiu.h"
+#include "cover_wiiu.h"
 #include "types.h"
 #include <sys/stat.h>   // mkdir (gamecfg/); after types.h, whose config.h redefines the endian macros
 #include "kpad_wiiu.h"
@@ -203,7 +204,7 @@ u32 read_buttons()
         if (down && !s_touch_was)
         {
             s_tap.tapped = true;
-            s_tap.x = (int)tp.x - 160;   // 960x720 centered in 1280x720 GamePad (4:3)
+            s_tap.x = (int)tp.x;   // the menu is the left 960 of 1280x720
             s_tap.y = (int)tp.y;
         }
         s_touch_was = down;
@@ -303,6 +304,7 @@ u32 read_buttons()
 std::string default_folder;   // the games folder when none is chosen
 const u32 W = 960, H = 720, MARGIN = 24;   // shown 4:3; Roboto from font_roboto.h (make_font.py)
 
+void show_wide(const u32 *px);   // the menu plus the cover card, below
 // Dreamcast Midnight palette (RGBA8888)
 const u32 BG            = 0x0B1324FF;
 const u32 BG_BAR        = 0x070D19FF;
@@ -684,6 +686,49 @@ void draw_footer(u32 *px, const char *left_hint, const char *right_text)
     }
 }
 
+// the cover card, drawn with the menu's own colours and lines; side's x 0 is screen x W - 8
+static void draw_cover_card(u32 *side)
+{
+    fill_rect(side, 0, 0, W, H, BG);
+    fill_rect(side, 0, 0, W, 56, BG_BAR);
+    fill_rect(side, 0, 54, W, 2, ACCENT_BLUE);
+    fill_rect(side, 0, H - 48, W, 48, BG_BAR);
+    fill_rect(side, 0, H - 48, W, 1, CARD_BORDER);
+
+    const u32 card_y = 68, card_w = COVER_PANEL_W + 8 - MARGIN, card_h = 584;
+    fill_rect(side, 0, card_y, card_w, card_h, CARD_BG);
+    draw_border(side, 0, card_y, card_w, card_h, 1, CARD_BORDER);
+    fill_rect(side, 1, card_y + 1, card_w - 2, 38, CARD_ALT);
+    fill_rect(side, 1, card_y + 39, card_w - 2, 1, CARD_BORDER);
+    text_px(side, 16, card_y + 6, card_w - 8, "Cover Art", HILITE);
+
+    const u32 *art;
+    int w, h;
+    if (cover_image(&art, &w, &h))
+    {
+        const u32 x0 = (card_w - w) / 2, y0 = card_y + 40 + (card_h - 40 - h) / 2;
+        for (int y = 0; y < h; y++)
+            memcpy(&side[(y0 + y) * W + x0], &art[y * w], w * 4);
+        draw_border(side, x0 - 1, y0 - 1, w + 2, h + 2, 1, CARD_BORDER);
+    }
+    else
+        text_wrapped_box(side, 16, card_y + 60, card_w - 32, 6, cover_message(), DIM);
+}
+
+// the 960x720 menu as the left part of a 16:9 picture, so nothing is stretched
+void show_wide(const u32 *px)
+{
+    static std::vector<u32> wide((W + COVER_PANEL_W) * H), side(W * H);
+    draw_cover_card(side.data());
+    for (u32 y = 0; y < H; y++)
+    {
+        u32 *row = &wide[y * (W + COVER_PANEL_W)];
+        memcpy(row, &px[y * W], W * 4);
+        memcpy(row + W - 8, &side[y * W], (COVER_PANEL_W + 8) * 4);
+    }
+    wiiu_gx2_show_ui(wide.data(), W + COVER_PANEL_W, H);
+}
+
 void draw(u32 *px)
 {
     const picker_view &v = *picker_core_view();
@@ -860,6 +905,7 @@ void draw(u32 *px)
         if (sel_e)
         {
             refresh_meta(v.sel, sel_e);
+            cover_request((default_folder + "/covers").c_str(), sel_e->path);
 
             // Top Dreamcast disc banner (pure-code emblem, no external images)
             const u32 art_x = rx + 14, art_y = ry + 14, art_w = rw - 28, art_h = 104;
@@ -960,7 +1006,7 @@ void draw(u32 *px)
         snprintf(count, sizeof(count), "%d / %d", v.sel + 1, v.count);
         draw_footer(px, "A: Play   Right: Per-Game   X: Options   Y: Help   +: Updates", count);
     }
-    wiiu_gx2_show_ui(px, W, H);
+    show_wide(px);
 }
 
 void draw_loading_popup(u32 *px)
@@ -973,7 +1019,7 @@ void draw_loading_popup(u32 *px)
     draw_border(px, bx, by, bw, bh, 2, ACCENT_ORANGE);
     const u32 tx = (W - text_width(msg)) / 2;
     text_px(px, tx, by + 20, bx + bw - 12, msg, HILITE);
-    wiiu_gx2_show_ui(px, W, H);
+    show_wide(px);
 }
 
 void draw_launching_screen(u32 *px, const char *name, bool is_bios)
@@ -1001,7 +1047,7 @@ void draw_launching_screen(u32 *px, const char *name, bool is_bios)
                               : "Mounting disc & initializing BIOS, please wait...";
     const u32 sw = text_width(sub);
     text_px(px, (W - sw) / 2, by + 198, bx + bw - 20, sub, DIM);
-    wiiu_gx2_show_ui(px, W, H);
+    show_wide(px);
 }
 // Options page (picker_core); main_wiiu.cpp reads them with wiiu_picker_options, picker shown or not
 const char *const on_off[] = { "on", "off" }, *const off_on[] = { "off", "on" };
@@ -1677,7 +1723,7 @@ static bool wince_warning(std::vector<u32> &px)
             wiiu_menu_draw(px.data(), "This game needs Windows CE", rows, 2, sel, help);
             for (u32 i = 0; i < W * H; i++)
                 px[i] |= 0xFF;   // opaque: nothing under the game list to show through
-            wiiu_gx2_show_ui(px.data(), W, H);
+            show_wide(px.data());
             drawn = sel;
         }
         wiiu_gx2_frame();
@@ -1704,7 +1750,7 @@ static void bios_warning(std::vector<u32> &px)
             wiiu_menu_draw(px.data(), "Dreamcast BIOS Error", rows, 1, 0, help);
             for (u32 i = 0; i < W * H; i++)
                 px[i] |= 0xFF;
-            wiiu_gx2_show_ui(px.data(), W, H);
+            show_wide(px.data());
             drawn = 0;
         }
         wiiu_gx2_frame();
@@ -1798,7 +1844,7 @@ static int profiles_and_reset_modal(std::vector<u32> &px)
             wiiu_menu_draw(px.data(), "Quick Profiles & Reset", rows, n, sel, helps[sel]);
             for (u32 i = 0; i < W * H; i++)
                 px[i] |= 0xFF;
-            wiiu_gx2_show_ui(px.data(), W, H);
+            show_wide(px.data());
             drawn = sel;
         }
         wiiu_gx2_frame();
@@ -1812,7 +1858,7 @@ static void modal_present_menu(std::vector<u32> &px, const char *title,
     wiiu_menu_draw(px.data(), title, rows, n, sel, help);
     for (u32 i = 0; i < W * H; i++)
         px[i] |= 0xFF;
-    wiiu_gx2_show_ui(px.data(), W, H);
+    show_wide(px.data());
 }
 
 static int online_hub_choice(std::vector<u32> &px, bool prioritize_updates)
@@ -2241,7 +2287,7 @@ static void game_settings_modal(std::vector<u32> &px, const picker_entry *e)
             wiiu_menu_draw(px.data(), title.c_str(), rows.data(), total_rows, sel, help);
             for (u32 i = 0; i < W * H; i++)
                 px[i] |= 0xFF;
-            wiiu_gx2_show_ui(px.data(), W, H);
+            show_wide(px.data());
             drawn = sel;
             dirty = false;
         }
@@ -2363,13 +2409,14 @@ static void folder_browser_modal(std::vector<u32> &px)
                        "Games can sit in this folder or up to two folders below it.");
         for (u32 i = 0; i < W * H; i++)
             px[i] |= 0xFF;
-        wiiu_gx2_show_ui(px.data(), W, H);
+        show_wide(px.data());
         wiiu_gx2_frame();
     }
 }
 
 bool wiiu_pick_game(const char *home, char *path, size_t size)
 {
+    struct CoverGuard { ~CoverGuard() { cover_stop(); } } covers;   // joined before a game starts
     setup(home);
 
     // config.txt autoload=: straight into that file (relative to the content folder unless it's a full path)
@@ -2629,7 +2676,7 @@ bool wiiu_pick_game(const char *home, char *path, size_t size)
         OSCalendarTime ct;
         OSTicksToCalendarTime(OSGetTime(), &ct);
         const picker_view &v = *picker_core_view();
-        if (first || ct.tm_min != last_min || memcmp(&v, &shown, sizeof(v)))
+        if (cover_changed() || first || ct.tm_min != last_min || memcmp(&v, &shown, sizeof(v)))
         {
             draw(px.data());
             shown = v;
